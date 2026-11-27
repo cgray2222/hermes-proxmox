@@ -1,7 +1,7 @@
 name: proxmox
 label: Proxmox VE
 kind: standalone
-version: "0.1.0"
+version: "0.1.1"
 author: Curtis Gray
 license: MIT
 homepage: https://github.com/cgray2222/hermes-proxmox
@@ -11,8 +11,10 @@ description: >
   and QEMU guest-agent command execution) plus an @pve: context reference that pulls live
   cluster, guest or node state into the prompt on demand. Talks to the Proxmox HTTP API
   directly with a scoped API token; standard library only, no extra Python packages.
-  Write actions (snapshot create/delete, guest exec) refuse unless the same call carries
-  confirm=true, so the operator sees the exact change before it happens.
+  Write actions (snapshot create/delete, guest exec) go through Hermes' approval prompt:
+  a pre_tool_call hook escalates each one with the guest and the exact command or snapshot
+  operation, and the operator approves or refuses it. The tool's own confirm=true is an
+  extra check inside the call, not the approval itself.
 requires_hermes: ">=0.21.5"
 provides_tools:
   - pve_list_guests
@@ -21,7 +23,8 @@ provides_tools:
   - pve_snapshot
   - pve_backup_status
   - pve_guest_exec
-provides_hooks: []
+provides_hooks:
+  - pre_tool_call
 provides_middleware: []
 requires_env:
   - name: PVE_HOST

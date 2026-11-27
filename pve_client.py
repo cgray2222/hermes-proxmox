@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import ssl
 import urllib.error
 import urllib.parse
@@ -183,6 +184,23 @@ def request(
 
 # ── cluster / node reads ──────────────────────────────────────────────────────
 
+# Proxmox node names are hostnames: letters, digits, dot, dash, underscore.
+_NODE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62})$")
+
+
+def node_segment(node: Any) -> str:
+    """Validate a node name and return it safe to drop into an API path.
+
+    ``node`` can come from the model, so it is checked against the hostname shape
+    Proxmox accepts *and* percent-quoted: a value like ``x/../../access`` must never
+    reach another endpoint carrying the token's rights.
+    """
+    value = str(node or "").strip()
+    if not _NODE_RE.match(value):
+        raise PveError(f"invalid Proxmox node name {value!r}")
+    return urllib.parse.quote(value, safe="")
+
+
 def nodes() -> List[Dict[str, Any]]:
     return request("GET", "/nodes") or []
 
@@ -193,11 +211,11 @@ def cluster_guests() -> List[Dict[str, Any]]:
 
 
 def node_status(node: str) -> Dict[str, Any]:
-    return request("GET", f"/nodes/{urllib.parse.quote(node)}/status") or {}
+    return request("GET", f"/nodes/{node_segment(node)}/status") or {}
 
 
 def node_storage(node: str) -> List[Dict[str, Any]]:
-    return request("GET", f"/nodes/{urllib.parse.quote(node)}/storage") or []
+    return request("GET", f"/nodes/{node_segment(node)}/storage") or []
 
 
 def guest_kind(vmid: int) -> Optional[str]:
@@ -221,19 +239,19 @@ def resolve_node(vmid: int, node: Optional[str] = None) -> str:
 def guest_status(vmid: int, node: Optional[str] = None) -> Dict[str, Any]:
     node = resolve_node(vmid, node)
     kind = guest_kind(vmid) or "qemu"
-    return request("GET", f"/nodes/{node}/{kind}/{vmid}/status/current") or {}
+    return request("GET", f"/nodes/{node_segment(node)}/{kind}/{int(vmid)}/status/current") or {}
 
 
 def guest_config(vmid: int, node: Optional[str] = None) -> Dict[str, Any]:
     node = resolve_node(vmid, node)
     kind = guest_kind(vmid) or "qemu"
-    return request("GET", f"/nodes/{node}/{kind}/{vmid}/config") or {}
+    return request("GET", f"/nodes/{node_segment(node)}/{kind}/{int(vmid)}/config") or {}
 
 
 def snapshots(vmid: int, node: Optional[str] = None) -> List[Dict[str, Any]]:
     node = resolve_node(vmid, node)
     kind = guest_kind(vmid) or "qemu"
-    items = request("GET", f"/nodes/{node}/{kind}/{vmid}/snapshot") or []
+    items = request("GET", f"/nodes/{node_segment(node)}/{kind}/{int(vmid)}/snapshot") or []
     return [s for s in items if s.get("name") != "current"]
 
 
@@ -242,7 +260,7 @@ def create_snapshot(vmid: int, name: str, description: str = "", node: Optional[
     kind = guest_kind(vmid) or "qemu"
     upid = request(
         "POST",
-        f"/nodes/{node}/{kind}/{vmid}/snapshot",
+        f"/nodes/{node_segment(node)}/{kind}/{int(vmid)}/snapshot",
         body={"snapname": name, "description": description},
     )
     return str(upid or "")
@@ -253,7 +271,7 @@ def delete_snapshot(vmid: int, name: str, node: Optional[str] = None) -> str:
     kind = guest_kind(vmid) or "qemu"
     upid = request(
         "DELETE",
-        f"/nodes/{node}/{kind}/{vmid}/snapshot/{urllib.parse.quote(name)}",
+        f"/nodes/{node_segment(node)}/{kind}/{int(vmid)}/snapshot/{urllib.parse.quote(name)}",
     )
     return str(upid or "")
 
@@ -264,7 +282,7 @@ def node_tasks(node: str, limit: int = 50, typefilter: Optional[str] = None) -> 
     params: Dict[str, Any] = {"limit": limit, "start": 0}
     if typefilter:
         params["typefilter"] = typefilter
-    return request("GET", f"/nodes/{urllib.parse.quote(node)}/tasks", params=params) or []
+    return request("GET", f"/nodes/{node_segment(node)}/tasks", params=params) or []
 
 
 def task_status(upid: str) -> Dict[str, Any]:
@@ -273,7 +291,7 @@ def task_status(upid: str) -> Dict[str, Any]:
     if len(parts) < 3 or not parts[1]:
         raise PveError(f"malformed task id {upid!r}")
     node = parts[1]
-    return request("GET", f"/nodes/{urllib.parse.quote(node)}/tasks/{urllib.parse.quote(upid, safe='')}/status") or {}
+    return request("GET", f"/nodes/{node_segment(node)}/tasks/{urllib.parse.quote(upid, safe='')}/status") or {}
 
 
 def wait_for_task(upid: str, timeout: float = 30.0, interval: float = 1.0) -> Dict[str, Any]:
@@ -304,7 +322,7 @@ def agent_exec(vmid: int, command: Sequence[str], node: Optional[str] = None) ->
         )
     data = request(
         "POST",
-        f"/nodes/{node}/qemu/{vmid}/agent/exec",
+        f"/nodes/{node_segment(node)}/qemu/{int(vmid)}/agent/exec",
         body={"command": list(command)},
     )
     pid = data.get("pid") if isinstance(data, dict) else data
@@ -317,7 +335,7 @@ def agent_exec_status(vmid: int, pid: int, node: Optional[str] = None) -> Dict[s
     node = resolve_node(vmid, node)
     return request(
         "GET",
-        f"/nodes/{node}/qemu/{vmid}/agent/exec-status",
+        f"/nodes/{node_segment(node)}/qemu/{int(vmid)}/agent/exec-status",
         params={"pid": pid},
     ) or {}
 

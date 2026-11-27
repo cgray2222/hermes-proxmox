@@ -68,14 +68,21 @@ wins over a bare `os.environ` read.
 ## Safety model
 
 - **Read tools are read-only.** They use the token's own permissions and nothing wider.
-- **Write tools refuse without `confirm: true` in the same call.** Creating a snapshot,
-  deleting one, or running a command returns a refusal that names the exact change. The
-  agent has to state the change and get agreement, then call again — an accidental write
-  is a refused call, not a lost disk.
+- **Write actions go through Hermes' approval prompt.** A `pre_tool_call` hook
+  (`approval.py`) escalates every snapshot create/delete and every guest exec to the
+  operator, naming the guest, the node and the exact command or snapshot operation. The
+  prompt is fail-closed: if the approval client is missing, errors or times out, the call
+  is blocked. Answering "always" allowlists that one command on that one guest, not the
+  tool.
+- **`confirm: true` is an extra check, not the approval.** It catches a call the model
+  assembles without stating the change, but the model sets it in the same call, so it is
+  not a human gate on its own — the hook above is.
 - **Guest exec is QEMU-only.** Containers reject it with an explanation; there is no
   container exec API in Proxmox's stable interface to abuse.
-- **No Hermes internals are touched.** Registration goes through `register_tool` and
-  `register_context_reference` only.
+- **Node names are validated and percent-quoted.** A model-supplied `node` cannot walk
+  the path (`x/../../access` is rejected before the request is built).
+- **No Hermes internals are touched.** Registration goes through `register_tool`,
+  `register_context_reference` and `register_hook` only.
 
 ## Verify it works
 

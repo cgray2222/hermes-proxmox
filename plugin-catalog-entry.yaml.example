@@ -11,12 +11,13 @@ description: >-
   and QEMU guest-agent command execution) plus an @pve: context reference that pulls live
   cluster, guest or node state into the prompt on demand. Talks to the Proxmox HTTP API
   directly with a scoped API token; standard library only. Write actions (snapshot
-  create/delete, guest exec) refuse unless the same call carries confirm=true.
+  create/delete, guest exec) go through Hermes' approval prompt: a pre_tool_call hook
+  escalates each one with the guest and the exact command or snapshot operation.
 maintainer: cgray2222
 tier: community
 category: tools
 requires_hermes: ">=0.21.5"
-version: "0.1.0"
+version: "0.1.1"
 platforms: []
 capabilities:
   provides_tools:
@@ -26,7 +27,8 @@ capabilities:
     - pve_snapshot
     - pve_backup_status
     - pve_guest_exec
-  provides_hooks: []
+  provides_hooks:
+    - pre_tool_call
   provides_middleware: []
   requires_env:
     - PVE_HOST

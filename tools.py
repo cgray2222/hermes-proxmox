@@ -3,7 +3,9 @@
 Every handler returns a JSON string and never raises: Proxmox failures come back as
 ``{"ok": false, "error": ...}`` so the model can report them instead of the tool call
 blowing up. Write actions (snapshot create/delete, guest exec) require an explicit
-``confirm: true`` in the same call — a deliberate two-step so a demo can show the refusal.
+``confirm: true`` in the same call, and are additionally escalated to Hermes' approval
+prompt by the ``pre_tool_call`` hook in ``approval.py`` — ``confirm`` is a consistency
+check, the hook is the human gate.
 """
 
 from __future__ import annotations
@@ -436,8 +438,9 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "pve_snapshot",
         "description": (
             "List, create or delete snapshots on a VM or container. 'list' is read-only. "
-            "'create' and 'delete' require confirm=true and return the task result; never "
-            "invent confirm=true without the operator agreeing to the change."
+            "'create' and 'delete' require confirm=true and return the task result; each one "
+            "also reaches Hermes' approval prompt, where the operator sees the guest and the "
+            "exact snapshot operation before it runs."
         ),
         "parameters": {
             "type": "object",
@@ -483,8 +486,8 @@ TOOLS: List[Dict[str, Any]] = [
         "description": (
             "Run a command inside a running VM through the QEMU guest agent and return stdout, "
             "stderr and the exit code. VMs only (not containers), agent must be enabled. Requires "
-            "confirm=true. Use for read-only diagnostics inside a guest (df -h, uptime, systemctl "
-            "status); never for destructive commands without explicit operator agreement."
+            "confirm=true, and the exact argv reaches Hermes' approval prompt before it runs. Use "
+            "for read-only diagnostics inside a guest (df -h, uptime, systemctl status)."
         ),
         "parameters": {
             "type": "object",
