@@ -1,7 +1,7 @@
 name: proxmox
 label: Proxmox VE
 kind: standalone
-version: "0.1.1"
+version: "0.1.2"
 author: Curtis Gray
 license: MIT
 homepage: https://github.com/cgray2222/hermes-proxmox

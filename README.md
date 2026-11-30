@@ -81,6 +81,12 @@ wins over a bare `os.environ` read.
   container exec API in Proxmox's stable interface to abuse.
 - **Node names are validated and percent-quoted.** A model-supplied `node` cannot walk
   the path (`x/../../access` is rejected before the request is built).
+- **The API token never follows a redirect.** Requests go through an opener whose redirect
+  handler refuses every 30x, so the `Authorization` header cannot be re-sent to another
+  host. Proxmox does not redirect; a redirect is treated as a failure.
+- **Snapshot names are validated before they reach a path.** `create`/`delete` accept only
+  Proxmox's own shape (a letter, then letters, digits, `-` or `_`), so `../` cannot walk
+  the DELETE path. Both are quoted with `safe=""` as well.
 - **No Hermes internals are touched.** Registration goes through `register_tool`,
   `register_context_reference` and `register_hook` only.
 

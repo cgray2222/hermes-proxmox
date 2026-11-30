@@ -41,6 +41,24 @@ class PveAuthError(PveError):
     """Missing or rejected credentials."""
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow an HTTP redirect.
+
+    ``urllib``'s default redirect handler re-sends the request — including the
+    ``Authorization: PVEAPIToken=...`` header — to whatever location a 30x names, so a
+    compromised or spoofed host could collect the token. Proxmox's API does not
+    redirect, so refusing every redirect is fail-closed and costs nothing.
+    """
+
+    def redirect_request(  # type: ignore[override]
+        self, req, fp, code, msg, headers, newurl
+    ):
+        raise PveError(
+            f"refusing HTTP {code} redirect to {newurl!r}: Proxmox API calls never follow "
+            "redirects (the API token would be sent to the redirect target)"
+        )
+
+
 @dataclass(frozen=True)
 class PveConfig:
     host: str
@@ -130,6 +148,14 @@ def _ssl_context(cfg: PveConfig) -> ssl.SSLContext:
     return ctx
 
 
+def _opener(cfg: PveConfig) -> urllib.request.OpenerDirector:
+    """One opener for every request: TLS policy plus the no-redirect guard."""
+    return urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=_ssl_context(cfg)),
+        _RefuseRedirects(),
+    )
+
+
 def request(
     method: str,
     path: str,
@@ -154,9 +180,7 @@ def request(
 
     req = urllib.request.Request(url, data=payload, headers=headers, method=method.upper())
     try:
-        with urllib.request.urlopen(
-            req, timeout=timeout or cfg.timeout, context=_ssl_context(cfg)
-        ) as resp:
+        with _opener(cfg).open(req, timeout=timeout or cfg.timeout) as resp:
             raw = resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         detail = ""
@@ -198,6 +222,26 @@ def node_segment(node: Any) -> str:
     value = str(node or "").strip()
     if not _NODE_RE.match(value):
         raise PveError(f"invalid Proxmox node name {value!r}")
+    return urllib.parse.quote(value, safe="")
+
+
+# Proxmox snapshot names: a letter, then letters, digits, ``-`` or ``_`` (2-40 chars).
+_SNAPNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,39}$")
+
+
+def snapshot_segment(name: Any) -> str:
+    """Validate a snapshot name and return it safe to drop into an API path.
+
+    Same class of input as ``node_segment``: the name can come from the model, and a
+    plain ``quote()`` leaves ``/`` and ``..`` intact, so the DELETE path could be walked
+    onto another endpoint. Validate Proxmox's own snapshot-name shape, then quote.
+    """
+    value = str(name or "").strip()
+    if not _SNAPNAME_RE.match(value):
+        raise PveError(
+            f"invalid Proxmox snapshot name {value!r}: a letter followed by letters, "
+            "digits, '-' or '_' (2-40 characters)"
+        )
     return urllib.parse.quote(value, safe="")
 
 
@@ -261,7 +305,7 @@ def create_snapshot(vmid: int, name: str, description: str = "", node: Optional[
     upid = request(
         "POST",
         f"/nodes/{node_segment(node)}/{kind}/{int(vmid)}/snapshot",
-        body={"snapname": name, "description": description},
+        body={"snapname": snapshot_segment(name), "description": description},
     )
     return str(upid or "")
 
@@ -271,7 +315,7 @@ def delete_snapshot(vmid: int, name: str, node: Optional[str] = None) -> str:
     kind = guest_kind(vmid) or "qemu"
     upid = request(
         "DELETE",
-        f"/nodes/{node_segment(node)}/{kind}/{int(vmid)}/snapshot/{urllib.parse.quote(name)}",
+        f"/nodes/{node_segment(node)}/{kind}/{int(vmid)}/snapshot/{snapshot_segment(name)}",
     )
     return str(upid or "")
 
