@@ -52,6 +52,15 @@ def test_snapshot_create_and_delete_escalate():
         assert "200" in out["message"]
 
 
+def test_guest_power_escalates_with_action_and_identity():
+    out = directive("pve_guest_power", vmid=102, node="pve", action="shutdown")
+    assert out["action"] == "approve"
+    assert "shutdown" in out["message"]
+    assert "102" in out["message"]
+    assert "pve" in out["message"]
+    assert out["rule_key"] == "pve_guest_power:102:shutdown"
+
+
 def test_snapshot_list_does_not_escalate():
     assert directive("pve_snapshot", vmid=200, action="list") is None
     assert directive("pve_snapshot", vmid=200) is None  # default action is list
@@ -110,11 +119,12 @@ def test_register_wires_the_hook_and_declares_it():
     register(ctx)
     assert list(ctx.hooks) == ["pre_tool_call"]
     assert ctx.hooks["pre_tool_call"][0] is approval.approve_write_actions
-    assert ctx.tools == 6
+    assert ctx.tools == 7
 
     manifest_path = Path(pve_client.__file__).parent / "plugin.yaml"
     manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     assert manifest["provides_hooks"] == ["pre_tool_call"]
+    assert "pve_guest_power" in manifest["provides_tools"]
 
 
 # ── node quoting ─────────────────────────────────────────────────────────────

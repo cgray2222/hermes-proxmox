@@ -1,18 +1,19 @@
 name: proxmox
 label: Proxmox VE
 kind: standalone
-version: "0.1.2"
+version: "0.1.3"
 author: Curtis Gray
 license: MIT
 homepage: https://github.com/cgray2222/hermes-proxmox
 description: >
-  Proxmox VE for Hermes Agent: six pve_* tools (cluster inventory, per-guest status and
+  Proxmox VE for Hermes Agent: seven pve_* tools (cluster inventory, per-guest status and
   config, node health and storage, snapshot list/create/delete, recent backup job results,
-  and QEMU guest-agent command execution) plus an @pve: context reference that pulls live
-  cluster, guest or node state into the prompt on demand. Talks to the Proxmox HTTP API
-  directly with a scoped API token; standard library only, no extra Python packages.
-  Write actions (snapshot create/delete, guest exec) go through Hermes' approval prompt:
-  a pre_tool_call hook escalates each one with the guest and the exact command or snapshot
+  QEMU guest-agent command execution, and guest power controls) plus an
+  @pve: context reference that pulls live cluster, guest or node state into the prompt on
+  demand. Talks to the Proxmox HTTP API directly with a scoped API token; standard library
+  only, no extra Python packages.
+  Write actions (snapshot create/delete, guest exec, guest power controls) go through Hermes'
+  approval prompt: a pre_tool_call hook escalates each one with the guest and requested
   operation, and the operator approves or refuses it. The tool's own confirm=true is an
   extra check inside the call, not the approval itself.
 requires_hermes: ">=0.21.5"
@@ -23,6 +24,7 @@ provides_tools:
   - pve_snapshot
   - pve_backup_status
   - pve_guest_exec
+  - pve_guest_power
 provides_hooks:
   - pre_tool_call
 provides_middleware: []
@@ -32,7 +34,7 @@ requires_env:
     prompt: "Proxmox VE host (IP or hostname)"
     password: false
   - name: PVE_API_TOKEN
-    description: "Proxmox API token in user@realm!tokenid=secret form (needs PVEAuditor; PVEVMAdmin on guests you snapshot or exec into)"
+    description: "Proxmox API token in user@realm!tokenid=secret form (needs PVEAuditor; PVEVMAdmin on guests with write actions)"
     prompt: "Proxmox API token (user@realm!tokenid=secret)"
     password: true
 optional_env:

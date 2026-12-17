@@ -1,6 +1,6 @@
 """Proxmox VE plugin for Hermes Agent.
 
-Public surface only: ``ctx.register_tool`` for the six ``pve_*`` tools, one ``@pve:``
+Public surface only: ``ctx.register_tool`` for the seven ``pve_*`` tools, one ``@pve:``
 context reference, and one ``pre_tool_call`` hook that escalates writes to a human.
 Nothing here patches or introspects Hermes core.
 
@@ -8,7 +8,7 @@ Layout:
     plugin.yaml      manifest (the catalog PR pins this tree)
     pve_client.py    stdlib HTTP client + credential resolution
     tools.py         tool schemas and handlers
-    approval.py      ``pre_tool_call`` gate for snapshot create/delete and guest exec
+    approval.py      ``pre_tool_call`` gate for snapshot writes, guest exec and power
     references.py    ``@pve:<target>`` context reference provider
 """
 

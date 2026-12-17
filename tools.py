@@ -1,4 +1,4 @@
-"""The six ``pve_*`` tools.
+"""The seven ``pve_*`` tools.
 
 Every handler returns a JSON string and never raises: Proxmox failures come back as
 ``{"ok": false, "error": ...}`` so the model can report them instead of the tool call
@@ -331,6 +331,82 @@ def pve_backup_status(args: Dict[str, Any], **_: Any) -> str:
         return _err(exc)
 
 
+def pve_guest_power(args: Dict[str, Any], **_: Any) -> str:
+    """Start, gracefully shut down, or stop one QEMU VM or LXC container."""
+    action = str(args.get("action") or "").strip().lower()
+    stage = "pre_submission"
+    try:
+        raw_vmid = args.get("vmid")
+        if type(raw_vmid) is not int or raw_vmid <= 0:
+            return json.dumps({"status": "failed", "action": action,
+                               "reason": "vmid must be a positive integer"}, ensure_ascii=False)
+        vmid = raw_vmid
+        if action not in {"start", "shutdown", "stop"}:
+            return json.dumps({"status": "failed", "action": action,
+                               "reason": "action must be one of: start, shutdown, stop"}, ensure_ascii=False)
+        if args.get("confirm") is not True:
+            return json.dumps({"status": "failed", "action": action,
+                               "reason": f"refused: {action} guest {vmid} needs confirm=true"},
+                              ensure_ascii=False)
+
+        guest = next((g for g in pve.cluster_guests() if int(g.get("vmid", -1)) == vmid), None)
+        if guest is None:
+            raise pve.PveError(f"guest {vmid} not found in the cluster")
+        kind = guest.get("type")
+        node = guest.get("node")
+        if kind not in {"qemu", "lxc"} or not isinstance(node, str) or not node.strip():
+            return json.dumps({
+                "status": "failed", "action": action,
+                "target": {"vmid": vmid, "name": guest.get("name") or "",
+                           "type": kind, "node": node},
+                "reason": "guest type and node must be valid before power action",
+            }, ensure_ascii=False)
+        target = {"vmid": vmid, "name": guest.get("name") or "", "type": kind, "node": node}
+        expected = "running" if action == "start" else "stopped"
+        current = pve.guest_status(vmid, node)
+        if current.get("status") == expected:
+            return json.dumps({"status": "success", "action": action, "target": target,
+                               "reason": f"already {expected}"}, ensure_ascii=False)
+        stage = "submitting"
+        upid = pve.guest_power_action(vmid, kind, action, node)
+        stage = "submitted"
+        task = pve.wait_for_task(upid, timeout=300.0)
+        if task.get("timed_out"):
+            return json.dumps({"status": "unknown", "action": action, "target": target,
+                               "reason": "task wait timed out", "upid": task.get("upid") or upid},
+                              ensure_ascii=False)
+        if task.get("status") != "stopped" or str(task.get("exitstatus") or "").upper() != "OK":
+            return json.dumps({"status": "failed", "action": action, "target": target,
+                               "reason": str(task.get("exitstatus") or task.get("status") or "task failed")},
+                              ensure_ascii=False)
+        stage = "verifying"
+        final = pve.guest_status(vmid, node)
+        expected = "running" if action == "start" else "stopped"
+        actual = final.get("status")
+        if actual != expected:
+            return json.dumps({"status": "failed", "action": action, "target": target,
+                               "reason": f"final state is {actual}, expected {expected}"},
+                              ensure_ascii=False)
+        return json.dumps({"status": "success", "action": action, "target": target},
+                          ensure_ascii=False)
+    except pve.PveApiError as exc:
+        status = "unknown" if stage in {"submitted", "verifying"} else "failed"
+        payload = {"status": status, "action": action, "reason": str(exc)}
+        if "target" in locals():
+            payload["target"] = target
+        if "upid" in locals() and upid:
+            payload["upid"] = upid
+        return json.dumps(payload, ensure_ascii=False)
+    except Exception as exc:
+        status = "failed" if stage == "pre_submission" else "unknown"
+        payload = {"status": status, "action": action, "reason": str(exc)}
+        if "target" in locals():
+            payload["target"] = target
+        if "upid" in locals() and upid:
+            payload["upid"] = upid
+        return json.dumps(payload, ensure_ascii=False)
+
+
 def pve_guest_exec(args: Dict[str, Any], **_: Any) -> str:
     """Run a command inside a VM through the QEMU guest agent. Needs ``confirm: true``."""
     try:
@@ -507,6 +583,26 @@ TOOLS: List[Dict[str, Any]] = [
         },
         "handler": pve_guest_exec,
         "emoji": "⌨️",
+    },
+    {
+        "name": "pve_guest_power",
+        "description": (
+            "Start, gracefully shut down, or immediately stop one QEMU VM or LXC container. "
+            "Requires confirm=true and operator approval. Waits for the Proxmox task and "
+            "verifies the resulting guest state. Shutdown never escalates to stop."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "vmid": {"type": "integer", "description": "Guest ID"},
+                "action": {"type": "string", "enum": ["start", "shutdown", "stop"]},
+                "confirm": {"type": "boolean", "description": "Must be true to change guest power state"},
+            },
+            "required": ["vmid", "action", "confirm"],
+            "additionalProperties": False,
+        },
+        "handler": pve_guest_power,
+        "emoji": "⏻",
     },
 ]
 

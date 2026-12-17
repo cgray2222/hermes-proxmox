@@ -37,7 +37,11 @@ class PveError(RuntimeError):
     """Any Proxmox failure that should be reported to the model as data, not raised."""
 
 
-class PveAuthError(PveError):
+class PveApiError(PveError):
+    """A definitive non-5xx API response rejected the request."""
+
+
+class PveAuthError(PveApiError):
     """Missing or rejected credentials."""
 
 
@@ -193,7 +197,10 @@ def request(
                 f"Proxmox rejected the API token ({exc.code}). Check the token value, "
                 f"that the token is not expired, and its role/permissions. {detail}".strip()
             ) from None
-        raise PveError(f"Proxmox {method.upper()} {path} failed: HTTP {exc.code} {detail}".strip()) from None
+        error = f"Proxmox {method.upper()} {path} failed: HTTP {exc.code} {detail}".strip()
+        if 500 <= exc.code <= 599:
+            raise PveError(error) from None
+        raise PveApiError(error) from None
     except urllib.error.URLError as exc:
         raise PveError(f"cannot reach Proxmox at {cfg.host}:{cfg.port} — {exc.reason}") from None
     except (TimeoutError, OSError) as exc:
@@ -316,6 +323,22 @@ def delete_snapshot(vmid: int, name: str, node: Optional[str] = None) -> str:
     upid = request(
         "DELETE",
         f"/nodes/{node_segment(node)}/{kind}/{int(vmid)}/snapshot/{snapshot_segment(name)}",
+    )
+    return str(upid or "")
+
+
+def guest_power_action(vmid: int, kind: str, action: str, node: Optional[str] = None) -> str:
+    """Submit one supported guest power operation and return its UPID."""
+    if kind not in {"qemu", "lxc"}:
+        raise PveError(f"unsupported guest type {kind!r}")
+    if action not in {"start", "shutdown", "stop"}:
+        raise PveError(f"unsupported power action {action!r}")
+    node = resolve_node(vmid, node)
+    params = {"forceStop": 0} if action == "shutdown" else None
+    upid = request(
+        "POST",
+        f"/nodes/{node_segment(node)}/{kind}/{int(vmid)}/status/{action}",
+        params=params,
     )
     return str(upid or "")
 

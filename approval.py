@@ -5,7 +5,8 @@ security control: under cron, in the gateway, or after a prompt injection nothin
 stops the tool. This module registers a ``pre_tool_call`` hook that escalates every
 write-capable Proxmox call to Hermes' own approval prompt
 (``{"action": "approve", ...}`` in ``hermes_cli/plugins.py``), which a human has to
-answer. The prompt is fail-closed: if the approval client is missing, errors, or times
+answer. Snapshot writes, guest exec, and guest power changes all use this gate. The prompt
+is fail-closed: if the approval client is missing, errors, or times
 out, the call is blocked.
 
 The message names the guest and the exact change; ``rule_key`` scopes an ``[a]lways``
@@ -19,7 +20,7 @@ import shlex
 from typing import Any, Dict, List, Optional
 
 # Tools that can change state. Everything else is read-only and passes straight through.
-WRITE_TOOLS = frozenset({"pve_guest_exec", "pve_snapshot"})
+WRITE_TOOLS = frozenset({"pve_guest_exec", "pve_snapshot", "pve_guest_power"})
 SNAPSHOT_WRITES = frozenset({"create", "delete"})
 MAX_RULE_KEY = 200
 
@@ -53,6 +54,14 @@ def describe_write(tool_name: str, args: Optional[Dict[str, Any]]) -> Optional[D
     data: Dict[str, Any] = args if isinstance(args, dict) else {}
     vmid = data.get("vmid", "?")
     node = str(data.get("node") or "").strip() or "node auto"
+
+    if tool_name == "pve_guest_power":
+        action = str(data.get("action") or "<unspecified>").strip().lower()
+        return {
+            "action": "approve",
+            "message": f"pve_guest_power will {action} guest {vmid} ({node})",
+            "rule_key": _rule_key(tool_name, vmid, action),
+        }
 
     if tool_name == "pve_guest_exec":
         command = _argv(data.get("command"))
